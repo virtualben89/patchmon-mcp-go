@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+
+# ---- build (runs natively on the build host, cross-compiles for the target) ----
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS build
+ARG TARGETOS
+ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=none
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -trimpath -ldflags "-s -w -X main.version=${VERSION} -X main.commit=${COMMIT}" \
+      -o /out/patchmon-mcp ./cmd/patchmon-mcp
+# License texts of everything that ends up in the image.
+RUN --mount=type=cache,target=/go/pkg/mod sh scripts/licenses.sh /out/licenses
+
+# ---- runtime: empty image + CA bundle + static binary ----
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY --from=build /out/licenses /licenses
+COPY --from=build /out/patchmon-mcp /patchmon-mcp
+USER 65532:65532
+ENV MCP_TRANSPORT=http \
+    MCP_HTTP_ADDR=:8080
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 CMD ["/patchmon-mcp", "healthcheck"]
+ENTRYPOINT ["/patchmon-mcp"]
