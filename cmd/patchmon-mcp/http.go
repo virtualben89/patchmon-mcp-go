@@ -57,6 +57,12 @@ func serveHTTP(ctx context.Context, cfg *config.Config, server *mcp.Server, clie
 	return nil
 }
 
+// userID names a bearer token without revealing it.
+func userID(token string) string {
+	h := sha256.Sum256([]byte(token))
+	return "token-" + hex.EncodeToString(h[:8])
+}
+
 // bearerVerifier accepts the configured static tokens. The UserID binds a
 // Streamable HTTP session to the token that opened it.
 func bearerVerifier(tokens []string) auth.TokenVerifier {
@@ -73,7 +79,7 @@ func bearerVerifier(tokens []string) auth.TokenVerifier {
 		if match != 1 {
 			return nil, auth.ErrInvalidToken
 		}
-		return &auth.TokenInfo{Expiration: time.Now().Add(time.Hour), UserID: "token-" + hex.EncodeToString(h[:8])}, nil
+		return &auth.TokenInfo{Expiration: time.Now().Add(time.Hour), UserID: userID(token)}, nil
 	}
 }
 
@@ -105,8 +111,9 @@ func buildHandler(cfg *config.Config, server *mcp.Server, client *patchmon.Clien
 		DisableLocalhostProtection: ownHostCheck,
 	})))
 	if cfg.HTTPEnableSSE {
-		mux.Handle("/sse", protect(&sseBinder{pins: map[string]pin{},
-			next: mcp.NewSSEHandler(getServer, &mcp.SSEOptions{DisableLocalhostProtection: ownHostCheck})}))
+		mux.Handle("/sse", protect(sseHandler(cfg.AuthTokens, func() http.Handler {
+			return mcp.NewSSEHandler(getServer, &mcp.SSEOptions{DisableLocalhostProtection: ownHostCheck})
+		})))
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")
@@ -131,13 +138,15 @@ func readyHandler(client *patchmon.Client) http.Handler {
 			lastErr = client.Ready(ctx)
 			cancel()
 			checked = time.Now()
+			if lastErr != nil { // once per check: the endpoint is public
+				slog.Warn("readiness check failed", "err", lastErr)
+			}
 		}
 		err := lastErr
 		mu.Unlock()
 		status, code := "ok", http.StatusOK
 		if err != nil {
 			status, code = "patchmon not usable, see server log", http.StatusServiceUnavailable
-			slog.Warn("readiness check failed", "err", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(code)
@@ -145,55 +154,25 @@ func readyHandler(client *patchmon.Client) http.Handler {
 	})
 }
 
-// sseBinder pins a legacy SSE session to the bearer token that first used it;
-// the SDK binds only Streamable HTTP sessions.
-type sseBinder struct {
-	next http.Handler
-	mu   sync.Mutex
-	pins map[string]pin
-}
-
-type pin struct {
-	user string
-	seen time.Time
-}
-
-const maxSSEPins = 4096
-
-// allow records the session and returns 0, or the status code to refuse with.
-func (b *sseBinder) allow(session, user string) int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if p, ok := b.pins[session]; ok {
-		if p.user != user {
-			return http.StatusForbidden
-		}
-	} else if len(b.pins) >= maxSSEPins {
-		for k, p := range b.pins {
-			if time.Since(p.seen) > time.Hour {
-				delete(b.pins, k)
-			}
-		}
-		if len(b.pins) >= maxSSEPins {
-			return http.StatusServiceUnavailable
-		}
+// sseHandler keeps the legacy SSE sessions of each bearer token apart, so a
+// token cannot post into a foreign session; the SDK binds only Streamable HTTP
+// sessions.
+func sseHandler(tokens []string, newHandler func() http.Handler) http.Handler {
+	if len(tokens) == 0 {
+		return newHandler()
 	}
-	b.pins[session] = pin{user, time.Now()}
-	return 0
-}
-
-func (b *sseBinder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if session := r.URL.Query().Get("sessionid"); r.Method == http.MethodPost && session != "" {
-		user := ""
-		if ti := auth.TokenInfoFromContext(r.Context()); ti != nil {
-			user = ti.UserID
-		}
-		if code := b.allow(session, user); code != 0 {
-			http.Error(w, "SSE session refused", code)
+	byUser := map[string]http.Handler{}
+	for _, t := range tokens {
+		byUser[userID(t)] = newHandler()
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ti := auth.TokenInfoFromContext(r.Context())
+		if ti == nil || byUser[ti.UserID] == nil {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-	}
-	b.next.ServeHTTP(w, r)
+		byUser[ti.UserID].ServeHTTP(w, r)
+	})
 }
 
 // requireHost lets requests through whose Host header is loopback or allowed.

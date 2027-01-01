@@ -378,3 +378,27 @@ func TestUnknownUUIDIsAnError(t *testing.T) {
 		e.fails(t, name, args, "404", "Host not found")
 	}
 }
+
+// A name shared by two hosts proves nothing about which one is meant.
+func TestDeleteHostRefusesSharedName(t *testing.T) {
+	e := setup(t, "full", delOpts)
+	e.fake.Hosts[1].Hostname = "WEB-01" // db-01 now has web-01's friendly name as hostname
+	for _, id := range []string{fakepatchmon.WebID, fakepatchmon.DBID} {
+		name := "web-01"
+		if id == fakepatchmon.DBID {
+			name = "WEB-01"
+		}
+		e.fails(t, "delete_host", a{"id": id, "expected_name": name}, "nothing was deleted", fakepatchmon.WebID, fakepatchmon.DBID)
+	}
+	if deletes(e) != 0 {
+		t.Fatal("DELETE was sent")
+	}
+	e.ok(t, "delete_host", a{"id": fakepatchmon.DBID, "expected_name": "db-01"})
+}
+
+func TestMissingCountsAreAnError(t *testing.T) {
+	e := setup(t, "ro", Options{})
+	e.fake.OmitCounts = true
+	e.fails(t, "get_patch_summary", a{}, "updates_count")
+	e.fails(t, "list_hosts", a{"has_security_updates": false}, "updates_count")
+}

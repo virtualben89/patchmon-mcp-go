@@ -39,6 +39,14 @@ func (r *registry) deleteHost(ctx context.Context, in deleteHostIn) (any, error)
 		return nil, fmt.Errorf("nothing was deleted: host %s is named %q (hostname %q), not %q; confirm with the user which host is meant",
 			id, info.str("friendly_name"), info.str("hostname"), in.ExpectedName)
 	}
+	same, err := r.named(ctx, in.ExpectedName)
+	if err != nil {
+		return nil, fmt.Errorf("nothing was deleted, checking that the name is unique failed: %w", err)
+	}
+	if len(same) != 1 || !strings.EqualFold(same[0].str("id"), id) {
+		return nil, fmt.Errorf("nothing was deleted: the name %q does not identify exactly one host: %s; confirm with the user which host is meant and pass a name only that host has",
+			in.ExpectedName, describe(same))
+	}
 	if r.opts.DryRun {
 		return map[string]any{"dry_run": true, "would_delete": info.pick("id", "friendly_name", "hostname", "ip")}, nil
 	}

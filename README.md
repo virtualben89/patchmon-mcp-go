@@ -53,6 +53,8 @@ chmod 700 secrets
 
 Take [examples/docker-compose.yml](examples/docker-compose.yml), set `PATCHMON_URL` and run `docker compose up -d`. The endpoint is `http://127.0.0.1:8080/mcp`. Put a TLS reverse proxy in front before you expose it to a network.
 
+If you run the binary without Docker and the proxy connects via `127.0.0.1`, set `MCP_ALLOWED_HOSTS` to the public host name (without port). Otherwise requests are refused with 403.
+
 ### stdio
 
 Download a binary from the [releases](https://github.com/virtualben89/patchmon-mcp-go/releases), or use the image:
@@ -156,7 +158,7 @@ Environment variables only. Those marked with * also exist as `NAME_FILE`, which
 ## Security
 
 - **Read-only by default.** Deletion needs two switches here and the scope `host:delete` in PatchMon. Contradictory or unreadable settings stop the start.
-- **Deletion is checked and sent once.** The expected name must match the live host. If the outcome is unclear, the tool says so and does not retry.
+- **Deletion is checked and sent once.** The expected name must match the live host and no other host may share it. If the outcome is unclear, the tool says so and does not retry.
 - **Credentials stay put.** Redirects are not followed, and tokens appear neither in logs nor in error messages.
 - **Everyone with the bearer token sees everything the API token sees.** An HTTP session is bound to the token that opened it.
 - **Data from hosts is untrusted.** Notes, package descriptions and job output can contain text that tries to instruct the model. The server tells clients to treat it as data, but that is no guarantee, so keep the client's confirmation prompt for `delete_host` enabled.

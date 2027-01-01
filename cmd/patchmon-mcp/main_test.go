@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -153,5 +155,53 @@ func TestHealthcheckSubcommand(t *testing.T) {
 	t.Setenv("MCP_TRANSPORT", "stdio")
 	if got := healthcheck(); got != 0 {
 		t.Errorf("stdio: %d", got)
+	}
+}
+
+func TestSSESessionIsBoundToItsToken(t *testing.T) {
+	ts, _ := start(t, nil)
+	req, _ := http.NewRequest("GET", ts.URL+"/sse", nil)
+	resp, err := (&http.Client{Transport: bearer(tokA)}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	endpoint := ""
+	for sc := bufio.NewScanner(resp.Body); endpoint == "" && sc.Scan(); {
+		endpoint, _ = strings.CutPrefix(sc.Text(), "data: ")
+		if !strings.HasPrefix(endpoint, "/sse?") {
+			endpoint = ""
+		}
+	}
+	if endpoint == "" {
+		t.Fatal("no endpoint event")
+	}
+	post := func(tok string) int {
+		code, _ := raw(t, "POST", ts.URL+endpoint, map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"},
+			`{"jsonrpc":"2.0","id":1,"method":"ping"}`)
+		return code
+	}
+	// The foreign token comes first: the owner is whoever opened the stream.
+	if code := post(tokB); code != 404 {
+		t.Errorf("foreign token: %d", code)
+	}
+	if code := post(tokA); code != 202 {
+		t.Errorf("own token: %d", code)
+	}
+}
+
+func TestReadyLogsOncePerCheck(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+	ts, _ := start(t, func(c *config.Config) { c.TokenSecret = "wrong" })
+	for range 5 {
+		if code, _ := raw(t, "GET", ts.URL+"/readyz", nil, ""); code != 503 {
+			t.Fatal(code)
+		}
+	}
+	if n := strings.Count(buf.String(), "readiness check failed"); n != 1 {
+		t.Errorf("%d log lines for one upstream check", n)
 	}
 }

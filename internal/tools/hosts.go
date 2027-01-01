@@ -83,6 +83,13 @@ func (r *registry) hosts(ctx context.Context, group string, stats bool) ([]objec
 	}
 	seen := map[string]bool{}
 	for _, h := range resp.Hosts {
+		if stats {
+			for _, k := range []string{"updates_count", "security_updates_count"} {
+				if _, ok := h[k].(json.Number); !ok {
+					return nil, nil, fmt.Errorf("PatchMon sent no %s for host %q, so its patch state is unknown (unsupported PatchMon version?)", k, h.str("friendly_name"))
+				}
+			}
+		}
 		groups, _ := h["host_groups"].([]any)
 		for _, g := range groups {
 			if m, ok := g.(map[string]any); ok {
@@ -113,15 +120,9 @@ func (r *registry) resolve(ctx context.Context, host string) (string, error) {
 		_, err := r.section(ctx, id, "info", nil)
 		return id, err
 	}
-	all, _, err := r.hosts(ctx, "", false)
+	found, err := r.named(ctx, host)
 	if err != nil {
 		return "", err
-	}
-	var found []object
-	for _, h := range all {
-		if strings.EqualFold(h.str("friendly_name"), host) || strings.EqualFold(h.str("hostname"), host) {
-			found = append(found, h)
-		}
 	}
 	switch len(found) {
 	case 0:
@@ -132,11 +133,30 @@ func (r *registry) resolve(ctx context.Context, host string) (string, error) {
 		}
 		return "", errors.New("PatchMon returned a host without a valid id")
 	}
-	var ids []string
-	for _, h := range found {
-		ids = append(ids, h.str("id")+" ("+h.str("friendly_name")+")")
+	return "", fmt.Errorf("%q matches %d hosts, pass the UUID instead: %s", host, len(found), describe(found))
+}
+
+// named returns all hosts with this friendly name or hostname, ignoring case.
+func (r *registry) named(ctx context.Context, name string) ([]object, error) {
+	all, _, err := r.hosts(ctx, "", false)
+	if err != nil {
+		return nil, err
 	}
-	return "", fmt.Errorf("%q matches %d hosts, pass the UUID instead: %s", host, len(found), strings.Join(ids, ", "))
+	var found []object
+	for _, h := range all {
+		if strings.EqualFold(h.str("friendly_name"), name) || strings.EqualFold(h.str("hostname"), name) {
+			found = append(found, h)
+		}
+	}
+	return found, nil
+}
+
+func describe(hosts []object) string {
+	var out []string
+	for _, h := range hosts {
+		out = append(out, fmt.Sprintf("%s (%s, hostname %s)", h.str("id"), h.str("friendly_name"), h.str("hostname")))
+	}
+	return strings.Join(out, ", ")
 }
 
 // section fetches /hosts/{id}/{name}. id must come from resolve.

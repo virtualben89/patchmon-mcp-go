@@ -49,6 +49,8 @@ type Server struct {
 	Hosts  []Host
 	Fail   map[string]int
 	Log    []string // "METHOD path?query"
+
+	OmitCounts bool // leave the update counts out of the host list
 }
 
 // New returns a fake with three hosts and the tokens full, ro, none and off
@@ -246,6 +248,10 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 			item["status"], item["effective_status"], item["needs_reboot"] = "active", status, h.Reboot
 			item["updates_count"], item["security_updates_count"], item["total_packages"] = updates, security, len(h.Packages)
 			item["reporting_state"], item["update_state"] = h.Reporting, state
+			if s.OmitCounts {
+				delete(item, "updates_count")
+				delete(item, "security_updates_count")
+			}
 		}
 		out = append(out, item)
 	}
