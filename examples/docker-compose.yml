@@ -1,0 +1,21 @@
+services:
+  patchmon-mcp:
+    image: ghcr.io/virtualben89/patchmon-mcp-go:0.1
+    restart: unless-stopped
+    environment:
+      PATCHMON_URL: https://patchmon.example.com
+      PATCHMON_TOKEN_KEY_FILE: /run/secrets/patchmon_key
+      PATCHMON_TOKEN_SECRET_FILE: /run/secrets/patchmon_secret
+      MCP_AUTH_TOKEN_FILE: /run/secrets/mcp_token
+      # Deleting hosts (the API token also needs the scope host:delete):
+      # PATCHMON_READ_ONLY: "false"
+      # PATCHMON_ALLOW_DELETE: "true"
+    secrets: [mcp_token, patchmon_key, patchmon_secret]
+    ports: ["127.0.0.1:8080:8080"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+secrets:
+  mcp_token: { file: ./secrets/mcp_token }
+  patchmon_key: { file: ./secrets/patchmon_key }
+  patchmon_secret: { file: ./secrets/patchmon_secret }
