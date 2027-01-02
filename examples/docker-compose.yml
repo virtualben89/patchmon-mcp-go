@@ -1,6 +1,6 @@
 services:
   patchmon-mcp:
-    image: ghcr.io/virtualben89/patchmon-mcp-go:0.1
+    image: ghcr.io/virtualben89/patchmon-mcp-go:0.2
     restart: unless-stopped
     environment:
       PATCHMON_URL: https://patchmon.example.com
